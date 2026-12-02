@@ -200,13 +200,26 @@ The parent migration adds a column with a default, and every statement names
 its columns, so the binary before it keeps working on a migrated database: it
 mints tokens without a parent and revokes without the cascade.
 
+## Access codes
+
+The second authorization fact this service holds, for people with no
+account: a resource service's access code unlocks one resource for one
+browser. The browser holds a pass, kept in the service's own host-only
+cookie; identity holds the pass's grants, which end with their code. A ticket
+carries one grant to a second service for two minutes. Codes are slow salted
+hashes, attempts are limited before hashing, and every refusal answers the
+same. `access-codes.md` is the design; `internal/api/access.go` and
+`internal/store/access.go` the code. The tables are new and stand alone, so
+the binary before them runs on a database that has them.
+
 ## Deliberately absent
 
 - Automatic matching by email and account merging. Merging needs proof of both
   accounts and a deliberate policy for each consumer's existing data.
 - Third-party clients, OIDC discovery, consent screens, and a general OAuth
   authorization server. Revisit a standard identity provider before adding them.
-- Application roles or data permissions. Groups say who; consumers say what.
+- Application roles or data permissions. Groups say who and access codes say
+  which browser; consumers say what.
 - Nested groups. Flatten server-side if it is ever needed; the wire shape stays.
 
 ## Layout
@@ -214,9 +227,9 @@ mints tokens without a parent and revokes without the cascade.
 - `api`: the OpenAPI contract and the generated Go client.
 - `client`: the package a consuming Go service imports.
 - `cmd/identityd`: environment configuration, process lifecycle, operator commands.
-- `internal/api`: HTTP API, browser sessions, provider flows, handoffs, groups, the page.
+- `internal/api`: HTTP API, browser sessions, provider flows, handoffs, groups, access codes, the page.
 - `internal/api/web`: templates, Tailwind input and output, vendored htmx.
 - `internal/avatar`: scoped private asset-service uploads and rendition delivery.
 - `internal/provider`: GitHub and Discord exchanges.
-- `internal/store`: accounts, identities, tokens, groups and migrations.
+- `internal/store`: accounts, identities, tokens, groups, access codes and migrations.
 - `internal/token`: random opaque credentials and hashing.

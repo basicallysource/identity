@@ -186,6 +186,37 @@ type Error struct {
 	Error string `json:"error"`
 }
 
+// GrantCheck defines model for GrantCheck.
+type GrantCheck struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Item A ticket's item.
+	Item *string `json:"item,omitempty"`
+
+	// Resource Named by the service that owns it. Letters, digits, dots, colons, underscores and hyphens; 1 to 128 characters.
+	//
+	// Example: docs-folder-7c1e9a
+	Resource ResourceID `json:"resource"`
+}
+
+// GrantInfo defines model for GrantInfo.
+type GrantInfo struct {
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Id        string    `json:"id"`
+
+	// UsedAt Last checked, to the hour.
+	UsedAt time.Time `json:"used_at"`
+}
+
+// Granted defines model for Granted.
+type Granted struct {
+	Grant GrantInfo `json:"grant"`
+
+	// Pass `bspass_<id>_<secret>`: the browser's pass, the one sent or a new one. Keep it in an HttpOnly cookie.
+	Pass string `json:"pass"`
+}
+
 // Group defines model for Group.
 type Group struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -264,6 +295,41 @@ type Member struct {
 
 	// Identities The member's provider proofs, so a provider id needs no second lookup.
 	Identities []Identity `json:"identities"`
+}
+
+// Resource defines model for Resource.
+type Resource struct {
+	// Codes Every code it has had, newest first; never a code or its hash.
+	Codes []struct {
+		CreatedAt time.Time  `json:"created_at"`
+		Id        string     `json:"id"`
+		RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	} `json:"codes"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Grants The newest 200 live grants. No pass, address or person is recorded.
+	Grants []GrantInfo `json:"grants"`
+
+	// Id Named by the service that owns it. Letters, digits, dots, colons, underscores and hyphens; 1 to 128 characters.
+	//
+	// Example: docs-folder-7c1e9a
+	Id ResourceID `json:"id"`
+
+	// LiveGrants How many browsers hold it now.
+	LiveGrants int `json:"live_grants"`
+}
+
+// ResourceID Named by the service that owns it. Letters, digits, dots, colons, underscores and hyphens; 1 to 128 characters.
+//
+// Example: docs-folder-7c1e9a
+type ResourceID = string
+
+// Ticket defines model for Ticket.
+type Ticket struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Ticket `bstkt_<secret>`
+	Ticket string `json:"ticket"`
 }
 
 // Token A freshly minted credential. The token itself is shown exactly once.
@@ -393,6 +459,11 @@ type ExchangeJSONBody struct {
 	RedirectUri  string  `json:"redirect_uri"`
 }
 
+// CheckGrantParams defines parameters for CheckGrant.
+type CheckGrantParams struct {
+	Resource ResourceID `form:"resource" json:"resource"`
+}
+
 // CreateGroupJSONBody defines parameters for CreateGroup.
 type CreateGroupJSONBody struct {
 	Description *string `json:"description,omitempty"`
@@ -415,6 +486,37 @@ type HandoffJSONBody struct {
 	RedirectUri   string  `json:"redirect_uri"`
 }
 
+// PutResourceJSONBody defines parameters for PutResource.
+type PutResourceJSONBody struct {
+	Code     *string `json:"code,omitempty"`
+	CodeHash *string `json:"code_hash,omitempty"`
+}
+
+// GrantResourceJSONBody defines parameters for GrantResource.
+type GrantResourceJSONBody struct {
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Pass      *string    `json:"pass,omitempty"`
+}
+
+// RedeemCodeJSONBody defines parameters for RedeemCode.
+type RedeemCodeJSONBody struct {
+	Client *string `json:"client,omitempty"`
+	Code   string  `json:"code"`
+
+	// Pass The browser's pass, `bspass_<id>_<secret>`, if it has one.
+	Pass *string `json:"pass,omitempty"`
+}
+
+// MintTicketJSONBody defines parameters for MintTicket.
+type MintTicketJSONBody struct {
+	Item *string `json:"item,omitempty"`
+
+	// Resource Named by the service that owns it. Letters, digits, dots, colons, underscores and hyphens; 1 to 128 characters.
+	//
+	// Example: docs-folder-7c1e9a
+	Resource ResourceID `json:"resource"`
+}
+
 // MintTokenJSONBody defines parameters for MintToken.
 type MintTokenJSONBody struct {
 	Name *string `json:"name,omitempty"`
@@ -434,6 +536,18 @@ type CreateGroupJSONRequestBody CreateGroupJSONBody
 
 // HandoffJSONRequestBody defines body for Handoff for application/json ContentType.
 type HandoffJSONRequestBody HandoffJSONBody
+
+// PutResourceJSONRequestBody defines body for PutResource for application/json ContentType.
+type PutResourceJSONRequestBody PutResourceJSONBody
+
+// GrantResourceJSONRequestBody defines body for GrantResource for application/json ContentType.
+type GrantResourceJSONRequestBody GrantResourceJSONBody
+
+// RedeemCodeJSONRequestBody defines body for RedeemCode for application/json ContentType.
+type RedeemCodeJSONRequestBody RedeemCodeJSONBody
+
+// MintTicketJSONRequestBody defines body for MintTicket for application/json ContentType.
+type MintTicketJSONRequestBody MintTicketJSONBody
 
 // MintTokenJSONRequestBody defines body for MintToken for application/json ContentType.
 type MintTokenJSONRequestBody MintTokenJSONBody
@@ -641,6 +755,15 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/exchange (the `Exchange` operationId).
 	Exchange(ctx context.Context, body ExchangeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckGrant Whether the bearer, a pass or a ticket, holds a resource now.
+	//
+	// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
+	// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
+	// `item`, which the caller compares with what is being asked for.
+	//
+	// Corresponds with GET /v1/grant (the `CheckGrant` operationId).
+	CheckGrant(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListGroups Every group, with member counts.
 	//
 	// Corresponds with GET /v1/groups (the `ListGroups` operationId).
@@ -716,6 +839,90 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/handoff (the `Handoff` operationId).
 	Handoff(ctx context.Context, body HandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeleteResource Delete a resource with its codes and grants, which end at once.
+	//
+	// Corresponds with DELETE /v1/resources/{id} (the `DeleteResource` operationId).
+	DeleteResource(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetResource A resource, its codes and its live grants. For the resource service that owns it.
+	//
+	// Corresponds with GET /v1/resources/{id} (the `GetResource` operationId).
+	GetResource(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutResourceWithBody Set a resource's access code, creating the resource. For the resource service that owns it.
+	//
+	// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+	// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+	// 600000 iterations). The code becomes the resource's only live code: every other code is
+	// revoked and every grant the resource has ends at once. A resource another service owns
+	// answers 404.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+	PutResourceWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutResource Set a resource's access code, creating the resource. For the resource service that owns it.
+	//
+	// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+	// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+	// 600000 iterations). The code becomes the resource's only live code: every other code is
+	// revoked and every grant the resource has ends at once. A resource another service owns
+	// answers 404.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+	PutResource(ctx context.Context, id ResourceID, body PutResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrantResourceWithBody Grant a pass the resource under its current code, without the code. For the owning service.
+	//
+	// For a browser the service has checked some other way, such as its own session from before
+	// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+	// and ends with the code like any other.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+	GrantResourceWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrantResource Grant a pass the resource under its current code, without the code. For the owning service.
+	//
+	// For a browser the service has checked some other way, such as its own session from before
+	// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+	// and ends with the code like any other.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+	GrantResource(ctx context.Context, id ResourceID, body GrantResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemCodeWithBody Check a code a visitor typed, and grant their browser the resource. For the owning service.
+	//
+	// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+	// client and resource, 30 per client, 50 per resource from every client, then waits
+	// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+	// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+	// a wrong code are the same 403.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+	RedeemCodeWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RedeemCode Check a code a visitor typed, and grant their browser the resource. For the owning service.
+	//
+	// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+	// client and resource, 30 per client, 50 per resource from every client, then waits
+	// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+	// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+	// a wrong code are the same 403.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+	RedeemCode(ctx context.Context, id ResourceID, body RedeemCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SignOut Sign a browser out here and at every application it signed in to.
 	//
 	// Called server-side by an application, with the application token of
@@ -726,6 +933,26 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/signout (the `SignOut` operationId).
 	SignOut(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MintTicketWithBody A two-minute ticket for one resource, from a pass that holds it.
+	//
+	// For sending the browser to another service (a file host, say) without the pass. `item`
+	// is an opaque string the ticket carries, such as the file it is for.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+	MintTicketWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MintTicket A two-minute ticket for one resource, from a pass that holds it.
+	//
+	// For sending the browser to another service (a file host, say) without the pass. `item`
+	// is an opaque string the ticket carries, such as the file it is for.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+	MintTicket(ctx context.Context, body MintTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTokens The caller's live and recently revoked tokens.
 	//
@@ -1059,6 +1286,25 @@ func (c *Client) Exchange(ctx context.Context, body ExchangeJSONRequestBody, req
 	return c.Client.Do(req)
 }
 
+// CheckGrant Whether the bearer, a pass or a ticket, holds a resource now.
+//
+// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
+// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
+// `item`, which the caller compares with what is being asked for.
+//
+// Corresponds with GET /v1/grant (the `CheckGrant` operationId).
+func (c *Client) CheckGrant(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckGrantRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListGroups Every group, with member counts.
 //
 // Corresponds with GET /v1/groups (the `ListGroups` operationId).
@@ -1234,6 +1480,170 @@ func (c *Client) Handoff(ctx context.Context, body HandoffJSONRequestBody, reqEd
 	return c.Client.Do(req)
 }
 
+// DeleteResource Delete a resource with its codes and grants, which end at once.
+//
+// Corresponds with DELETE /v1/resources/{id} (the `DeleteResource` operationId).
+func (c *Client) DeleteResource(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteResourceRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetResource A resource, its codes and its live grants. For the resource service that owns it.
+//
+// Corresponds with GET /v1/resources/{id} (the `GetResource` operationId).
+func (c *Client) GetResource(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetResourceRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutResourceWithBody Set a resource's access code, creating the resource. For the resource service that owns it.
+//
+// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+// 600000 iterations). The code becomes the resource's only live code: every other code is
+// revoked and every grant the resource has ends at once. A resource another service owns
+// answers 404.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+func (c *Client) PutResourceWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutResourceRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutResource Set a resource's access code, creating the resource. For the resource service that owns it.
+//
+// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+// 600000 iterations). The code becomes the resource's only live code: every other code is
+// revoked and every grant the resource has ends at once. A resource another service owns
+// answers 404.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+func (c *Client) PutResource(ctx context.Context, id ResourceID, body PutResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutResourceRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GrantResourceWithBody Grant a pass the resource under its current code, without the code. For the owning service.
+//
+// For a browser the service has checked some other way, such as its own session from before
+// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+// and ends with the code like any other.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+func (c *Client) GrantResourceWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantResourceRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GrantResource Grant a pass the resource under its current code, without the code. For the owning service.
+//
+// For a browser the service has checked some other way, such as its own session from before
+// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+// and ends with the code like any other.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+func (c *Client) GrantResource(ctx context.Context, id ResourceID, body GrantResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrantResourceRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemCodeWithBody Check a code a visitor typed, and grant their browser the resource. For the owning service.
+//
+// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+// client and resource, 30 per client, 50 per resource from every client, then waits
+// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+// a wrong code are the same 403.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+func (c *Client) RedeemCodeWithBody(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemCodeRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RedeemCode Check a code a visitor typed, and grant their browser the resource. For the owning service.
+//
+// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+// client and resource, 30 per client, 50 per resource from every client, then waits
+// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+// a wrong code are the same 403.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+func (c *Client) RedeemCode(ctx context.Context, id ResourceID, body RedeemCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRedeemCodeRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SignOut Sign a browser out here and at every application it signed in to.
 //
 // Called server-side by an application, with the application token of
@@ -1245,6 +1655,46 @@ func (c *Client) Handoff(ctx context.Context, body HandoffJSONRequestBody, reqEd
 // Corresponds with POST /v1/signout (the `SignOut` operationId).
 func (c *Client) SignOut(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSignOutRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MintTicketWithBody A two-minute ticket for one resource, from a pass that holds it.
+//
+// For sending the browser to another service (a file host, say) without the pass. `item`
+// is an opaque string the ticket carries, such as the file it is for.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+func (c *Client) MintTicketWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMintTicketRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MintTicket A two-minute ticket for one resource, from a pass that holds it.
+//
+// For sending the browser to another service (a file host, say) without the pass. `item`
+// is an opaque string the ticket carries, such as the file it is for.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+func (c *Client) MintTicket(ctx context.Context, body MintTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMintTicketRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1880,6 +2330,56 @@ func NewExchangeRequestWithBody(server string, contentType string, body io.Reade
 	return req, nil
 }
 
+// NewCheckGrantRequest constructs an http.Request for the CheckGrant method
+func NewCheckGrantRequest(server string, params *CheckGrantParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/grant")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "resource", params.Resource, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListGroupsRequest constructs an http.Request for the ListGroups method
 func NewListGroupsRequest(server string) (*http.Request, error) {
 	var err error
@@ -2191,6 +2691,215 @@ func NewHandoffRequestWithBody(server string, contentType string, body io.Reader
 	return req, nil
 }
 
+// NewDeleteResourceRequest constructs an http.Request for the DeleteResource method
+func NewDeleteResourceRequest(server string, id ResourceID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/resources/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetResourceRequest constructs an http.Request for the GetResource method
+func NewGetResourceRequest(server string, id ResourceID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/resources/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutResourceRequest calls the generic PutResource builder with application/json body
+func NewPutResourceRequest(server string, id ResourceID, body PutResourceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutResourceRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewPutResourceRequestWithBody constructs an http.Request for the PutResource method, with any body, and a specified content type
+func NewPutResourceRequestWithBody(server string, id ResourceID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/resources/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGrantResourceRequest calls the generic GrantResource builder with application/json body
+func NewGrantResourceRequest(server string, id ResourceID, body GrantResourceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGrantResourceRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewGrantResourceRequestWithBody constructs an http.Request for the GrantResource method, with any body, and a specified content type
+func NewGrantResourceRequestWithBody(server string, id ResourceID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/resources/%s/grants", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRedeemCodeRequest calls the generic RedeemCode builder with application/json body
+func NewRedeemCodeRequest(server string, id ResourceID, body RedeemCodeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRedeemCodeRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRedeemCodeRequestWithBody constructs an http.Request for the RedeemCode method, with any body, and a specified content type
+func NewRedeemCodeRequestWithBody(server string, id ResourceID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/resources/%s/redeem", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewSignOutRequest constructs an http.Request for the SignOut method
 func NewSignOutRequest(server string) (*http.Request, error) {
 	var err error
@@ -2214,6 +2923,46 @@ func NewSignOutRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewMintTicketRequest calls the generic MintTicket builder with application/json body
+func NewMintTicketRequest(server string, body MintTicketJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMintTicketRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewMintTicketRequestWithBody constructs an http.Request for the MintTicket method, with any body, and a specified content type
+func NewMintTicketRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tickets")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -2537,6 +3286,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/exchange (the `Exchange` operationId).
 	ExchangeWithResponse(ctx context.Context, body ExchangeJSONRequestBody, reqEditors ...RequestEditorFn) (*ExchangeResponse, error)
 
+	// CheckGrantWithResponse Whether the bearer, a pass or a ticket, holds a resource now.
+	//
+	// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
+	// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
+	// `item`, which the caller compares with what is being asked for.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/grant (the `CheckGrant` operationId).
+	CheckGrantWithResponse(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*CheckGrantResponse, error)
+
 	// ListGroupsWithResponse Every group, with member counts.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -2624,6 +3384,94 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/handoff (the `Handoff` operationId).
 	HandoffWithResponse(ctx context.Context, body HandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*HandoffResponse, error)
 
+	// DeleteResourceWithResponse Delete a resource with its codes and grants, which end at once.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/resources/{id} (the `DeleteResource` operationId).
+	DeleteResourceWithResponse(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*DeleteResourceResponse, error)
+
+	// GetResourceWithResponse A resource, its codes and its live grants. For the resource service that owns it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/resources/{id} (the `GetResource` operationId).
+	GetResourceWithResponse(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*GetResourceResponse, error)
+
+	// PutResourceWithBodyWithResponse Set a resource's access code, creating the resource. For the resource service that owns it.
+	//
+	// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+	// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+	// 600000 iterations). The code becomes the resource's only live code: every other code is
+	// revoked and every grant the resource has ends at once. A resource another service owns
+	// answers 404.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+	PutResourceWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutResourceResponse, error)
+
+	// PutResourceWithResponse Set a resource's access code, creating the resource. For the resource service that owns it.
+	//
+	// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+	// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+	// 600000 iterations). The code becomes the resource's only live code: every other code is
+	// revoked and every grant the resource has ends at once. A resource another service owns
+	// answers 404.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+	PutResourceWithResponse(ctx context.Context, id ResourceID, body PutResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*PutResourceResponse, error)
+
+	// GrantResourceWithBodyWithResponse Grant a pass the resource under its current code, without the code. For the owning service.
+	//
+	// For a browser the service has checked some other way, such as its own session from before
+	// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+	// and ends with the code like any other.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+	GrantResourceWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantResourceResponse, error)
+
+	// GrantResourceWithResponse Grant a pass the resource under its current code, without the code. For the owning service.
+	//
+	// For a browser the service has checked some other way, such as its own session from before
+	// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+	// and ends with the code like any other.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+	GrantResourceWithResponse(ctx context.Context, id ResourceID, body GrantResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantResourceResponse, error)
+
+	// RedeemCodeWithBodyWithResponse Check a code a visitor typed, and grant their browser the resource. For the owning service.
+	//
+	// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+	// client and resource, 30 per client, 50 per resource from every client, then waits
+	// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+	// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+	// a wrong code are the same 403.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+	RedeemCodeWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemCodeResponse, error)
+
+	// RedeemCodeWithResponse Check a code a visitor typed, and grant their browser the resource. For the owning service.
+	//
+	// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+	// client and resource, 30 per client, 50 per resource from every client, then waits
+	// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+	// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+	// a wrong code are the same 403.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+	RedeemCodeWithResponse(ctx context.Context, id ResourceID, body RedeemCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemCodeResponse, error)
+
 	// SignOutWithResponse Sign a browser out here and at every application it signed in to.
 	//
 	// Called server-side by an application, with the application token of
@@ -2636,6 +3484,26 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/signout (the `SignOut` operationId).
 	SignOutWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SignOutResponse, error)
+
+	// MintTicketWithBodyWithResponse A two-minute ticket for one resource, from a pass that holds it.
+	//
+	// For sending the browser to another service (a file host, say) without the pass. `item`
+	// is an opaque string the ticket carries, such as the file it is for.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+	MintTicketWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MintTicketResponse, error)
+
+	// MintTicketWithResponse A two-minute ticket for one resource, from a pass that holds it.
+	//
+	// For sending the browser to another service (a file host, say) without the pass. `item`
+	// is an opaque string the ticket carries, such as the file it is for.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+	MintTicketWithResponse(ctx context.Context, body MintTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*MintTicketResponse, error)
 
 	// ListTokensWithResponse The caller's live and recently revoked tokens.
 	//
@@ -3498,6 +4366,61 @@ func (r ExchangeResponse) ContentType() string {
 	return ""
 }
 
+type CheckGrantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GrantCheck
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckGrantResponse) GetJSON200() *GrantCheck {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CheckGrantResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CheckGrantResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckGrantResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckGrantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckGrantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckGrantResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListGroupsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4034,6 +4957,372 @@ func (r HandoffResponse) ContentType() string {
 	return ""
 }
 
+type DeleteResourceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DeleteResourceResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteResourceResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteResourceResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r DeleteResourceResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteResourceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteResourceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteResourceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteResourceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetResourceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Resource
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetResourceResponse) GetJSON200() *Resource {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetResourceResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetResourceResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetResourceResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetResourceResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GetResourceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetResourceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetResourceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetResourceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutResourceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Resource
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Unavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutResourceResponse) GetJSON200() *Resource {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutResourceResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PutResourceResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutResourceResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PutResourceResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutResourceResponse) GetJSON503() *Unavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PutResourceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutResourceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutResourceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutResourceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GrantResourceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Granted
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GrantResourceResponse) GetJSON200() *Granted {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GrantResourceResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GrantResourceResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GrantResourceResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GrantResourceResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GrantResourceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GrantResourceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrantResourceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GrantResourceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// RedeemCodeResponse429Headers the declared response headers of an HTTP 429 response for RedeemCode
+type RedeemCodeResponse429Headers struct {
+	RetryAfter *string
+}
+
+type RedeemCodeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Granted
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Throttled
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Unavailable
+	// Headers429 the parsed response headers for an HTTP 429 response
+	Headers429 *RedeemCodeResponse429Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RedeemCodeResponse) GetJSON200() *Granted {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RedeemCodeResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RedeemCodeResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RedeemCodeResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r RedeemCodeResponse) GetJSON429() *Throttled {
+	return r.JSON429
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r RedeemCodeResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RedeemCodeResponse) GetJSON503() *Unavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r RedeemCodeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RedeemCodeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RedeemCodeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RedeemCodeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SignOutResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4083,6 +5372,82 @@ func (r SignOutResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SignOutResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type MintTicketResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Ticket
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Unauthorized
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *NotFound
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Failure
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Unavailable
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r MintTicketResponse) GetJSON200() *Ticket {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r MintTicketResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r MintTicketResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r MintTicketResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r MintTicketResponse) GetJSON500() *Failure {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r MintTicketResponse) GetJSON503() *Unavailable {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r MintTicketResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MintTicketResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MintTicketResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MintTicketResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4570,6 +5935,23 @@ func (c *ClientWithResponses) ExchangeWithResponse(ctx context.Context, body Exc
 	return ParseExchangeResponse(rsp)
 }
 
+// CheckGrantWithResponse Whether the bearer, a pass or a ticket, holds a resource now.
+//
+// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
+// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
+// `item`, which the caller compares with what is being asked for.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/grant (the `CheckGrant` operationId).
+func (c *ClientWithResponses) CheckGrantWithResponse(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*CheckGrantResponse, error) {
+	rsp, err := c.CheckGrant(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckGrantResponse(rsp)
+}
+
 // ListGroupsWithResponse Every group, with member counts.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4717,6 +6099,142 @@ func (c *ClientWithResponses) HandoffWithResponse(ctx context.Context, body Hand
 	return ParseHandoffResponse(rsp)
 }
 
+// DeleteResourceWithResponse Delete a resource with its codes and grants, which end at once.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/resources/{id} (the `DeleteResource` operationId).
+func (c *ClientWithResponses) DeleteResourceWithResponse(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*DeleteResourceResponse, error) {
+	rsp, err := c.DeleteResource(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteResourceResponse(rsp)
+}
+
+// GetResourceWithResponse A resource, its codes and its live grants. For the resource service that owns it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/resources/{id} (the `GetResource` operationId).
+func (c *ClientWithResponses) GetResourceWithResponse(ctx context.Context, id ResourceID, reqEditors ...RequestEditorFn) (*GetResourceResponse, error) {
+	rsp, err := c.GetResource(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetResourceResponse(rsp)
+}
+
+// PutResourceWithBodyWithResponse Set a resource's access code, creating the resource. For the resource service that owns it.
+//
+// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+// 600000 iterations). The code becomes the resource's only live code: every other code is
+// revoked and every grant the resource has ends at once. A resource another service owns
+// answers 404.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+func (c *ClientWithResponses) PutResourceWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutResourceResponse, error) {
+	rsp, err := c.PutResourceWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutResourceResponse(rsp)
+}
+
+// PutResourceWithResponse Set a resource's access code, creating the resource. For the resource service that owns it.
+//
+// Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+// elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+// 600000 iterations). The code becomes the resource's only live code: every other code is
+// revoked and every grant the resource has ends at once. A resource another service owns
+// answers 404.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/resources/{id} (the `PutResource` operationId).
+func (c *ClientWithResponses) PutResourceWithResponse(ctx context.Context, id ResourceID, body PutResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*PutResourceResponse, error) {
+	rsp, err := c.PutResource(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutResourceResponse(rsp)
+}
+
+// GrantResourceWithBodyWithResponse Grant a pass the resource under its current code, without the code. For the owning service.
+//
+// For a browser the service has checked some other way, such as its own session from before
+// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+// and ends with the code like any other.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+func (c *ClientWithResponses) GrantResourceWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrantResourceResponse, error) {
+	rsp, err := c.GrantResourceWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantResourceResponse(rsp)
+}
+
+// GrantResourceWithResponse Grant a pass the resource under its current code, without the code. For the owning service.
+//
+// For a browser the service has checked some other way, such as its own session from before
+// it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+// and ends with the code like any other.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/resources/{id}/grants (the `GrantResource` operationId).
+func (c *ClientWithResponses) GrantResourceWithResponse(ctx context.Context, id ResourceID, body GrantResourceJSONRequestBody, reqEditors ...RequestEditorFn) (*GrantResourceResponse, error) {
+	rsp, err := c.GrantResource(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrantResourceResponse(rsp)
+}
+
+// RedeemCodeWithBodyWithResponse Check a code a visitor typed, and grant their browser the resource. For the owning service.
+//
+// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+// client and resource, 30 per client, 50 per resource from every client, then waits
+// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+// a wrong code are the same 403.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+func (c *ClientWithResponses) RedeemCodeWithBodyWithResponse(ctx context.Context, id ResourceID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemCodeResponse, error) {
+	rsp, err := c.RedeemCodeWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRedeemCodeResponse(rsp)
+}
+
+// RedeemCodeWithResponse Check a code a visitor typed, and grant their browser the resource. For the owning service.
+//
+// `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+// client and resource, 30 per client, 50 per resource from every client, then waits
+// doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+// the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+// a wrong code are the same 403.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/resources/{id}/redeem (the `RedeemCode` operationId).
+func (c *ClientWithResponses) RedeemCodeWithResponse(ctx context.Context, id ResourceID, body RedeemCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemCodeResponse, error) {
+	rsp, err := c.RedeemCode(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRedeemCodeResponse(rsp)
+}
+
 // SignOutWithResponse Sign a browser out here and at every application it signed in to.
 //
 // Called server-side by an application, with the application token of
@@ -4734,6 +6252,38 @@ func (c *ClientWithResponses) SignOutWithResponse(ctx context.Context, reqEditor
 		return nil, err
 	}
 	return ParseSignOutResponse(rsp)
+}
+
+// MintTicketWithBodyWithResponse A two-minute ticket for one resource, from a pass that holds it.
+//
+// For sending the browser to another service (a file host, say) without the pass. `item`
+// is an opaque string the ticket carries, such as the file it is for.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+func (c *ClientWithResponses) MintTicketWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MintTicketResponse, error) {
+	rsp, err := c.MintTicketWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMintTicketResponse(rsp)
+}
+
+// MintTicketWithResponse A two-minute ticket for one resource, from a pass that holds it.
+//
+// For sending the browser to another service (a file host, say) without the pass. `item`
+// is an opaque string the ticket carries, such as the file it is for.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tickets (the `MintTicket` operationId).
+func (c *ClientWithResponses) MintTicketWithResponse(ctx context.Context, body MintTicketJSONRequestBody, reqEditors ...RequestEditorFn) (*MintTicketResponse, error) {
+	rsp, err := c.MintTicket(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMintTicketResponse(rsp)
 }
 
 // ListTokensWithResponse The caller's live and recently revoked tokens.
@@ -5442,6 +6992,46 @@ func ParseExchangeResponse(rsp *http.Response) (*ExchangeResponse, error) {
 	return response, nil
 }
 
+// ParseCheckGrantResponse parses an HTTP response from a CheckGrantWithResponse call
+func ParseCheckGrantResponse(rsp *http.Response) (*CheckGrantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckGrantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GrantCheck
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListGroupsResponse parses an HTTP response from a ListGroupsWithResponse call
 func ParseListGroupsResponse(rsp *http.Response) (*ListGroupsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5861,6 +7451,306 @@ func ParseHandoffResponse(rsp *http.Response) (*HandoffResponse, error) {
 	return response, nil
 }
 
+// ParseDeleteResourceResponse parses an HTTP response from a DeleteResourceWithResponse call
+func ParseDeleteResourceResponse(rsp *http.Response) (*DeleteResourceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteResourceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetResourceResponse parses an HTTP response from a GetResourceWithResponse call
+func ParseGetResourceResponse(rsp *http.Response) (*GetResourceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetResourceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Resource
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutResourceResponse parses an HTTP response from a PutResourceWithResponse call
+func ParsePutResourceResponse(rsp *http.Response) (*PutResourceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutResourceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Resource
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Unavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGrantResourceResponse parses an HTTP response from a GrantResourceWithResponse call
+func ParseGrantResourceResponse(rsp *http.Response) (*GrantResourceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GrantResourceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Granted
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRedeemCodeResponse parses an HTTP response from a RedeemCodeWithResponse call
+func ParseRedeemCodeResponse(rsp *http.Response) (*RedeemCodeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RedeemCodeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Granted
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Throttled
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Unavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 429:
+		var headers RedeemCodeResponse429Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers429 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseSignOutResponse parses an HTTP response from a SignOutWithResponse call
 func ParseSignOutResponse(rsp *http.Response) (*SignOutResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5898,6 +7788,67 @@ func ParseSignOutResponse(rsp *http.Response) (*SignOutResponse, error) {
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMintTicketResponse parses an HTTP response from a MintTicketWithResponse call
+func ParseMintTicketResponse(rsp *http.Response) (*MintTicketResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MintTicketResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Ticket
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Unavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

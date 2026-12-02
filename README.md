@@ -5,9 +5,11 @@ GitHub or Discord, get one account, carry it everywhere. Other services never
 run their own sign-in; they accept this service's tokens and ask it who a
 token belongs to.
 
-One Go binary, one SQLite file. No passwords, ever: GitHub and Discord prove
-who people are, and the proof is used once and dropped. Tokens are opaque
-random strings stored only as hashes, revocable at any moment.
+One Go binary, one SQLite file. No account passwords, ever: GitHub and
+Discord prove who people are, and the proof is used once and dropped. Tokens
+are opaque random strings stored only as hashes, revocable at any moment.
+The one secret a person types here is an **access code**, which unlocks one
+resource for a browser and says nothing about who anybody is (below).
 
 ## The contract
 
@@ -122,6 +124,25 @@ provider ids included, and nothing else:
 Make a secret with `openssl rand -hex 32` and configure its hash with
 `printf %s "$SECRET" | shasum -a 256`.
 
+## Access codes
+
+A service can protect a resource of its own (a shared folder, say) with an
+access code, for people who have no account and should not need one. The
+service is configured like a group reader, by its secret's hash:
+
+    IDENTITY_RESOURCE_SERVICES=docs:<sha256-hex-of-secret>
+
+It sets a resource's code (`PUT /v1/resources/{id}`), passes on what a
+visitor types (`POST /v1/resources/{id}/redeem`), and keeps the **pass** it
+gets back in a host-only HttpOnly cookie. A pass holds a 30-day **grant** for
+each resource its browser unlocked; the service asks `GET /v1/grant` on every
+request, and a new code or a deleted resource ends every grant at once. A
+**ticket** (`POST /v1/tickets`) hands one file of a resource to another
+service, for two minutes, without the pass. Codes are stored as slow salted
+hashes and limited per client and per resource.
+[`agent-docs/access-codes.md`](agent-docs/access-codes.md) has the model,
+the reasons and the threat model.
+
 ## Any service, by hand
 
 Accept a bearer token, forward it:
@@ -179,6 +200,7 @@ Configuration is environment variables:
 | `IDENTITY_CLIENT_IP_HEADER` | — | the header a proxy in front sets to the real client address, e.g. `CF-Connecting-IP`; empty trusts none |
 | `IDENTITY_REDIRECT_ALLOW` | — | comma-separated allowed callback URLs; a trailing slash allows descendants on the same origin; empty disables handoff |
 | `IDENTITY_GROUP_READERS` | — | services that may read named groups' members with a static secret: comma-separated `name:sha256-hex-of-secret:group+group`; empty allows none |
+| `IDENTITY_RESOURCE_SERVICES` | — | services that may protect resources with access codes: comma-separated `name:sha256-hex-of-secret`; empty allows none |
 | `IDENTITY_ASSET_URL` | — | asset-service API origin; enables profile photos when configured |
 | `IDENTITY_ASSET_TOKEN` | — | server credential with read/write access to the photo namespace |
 | `IDENTITY_ASSET_NAMESPACE` | `profile-avatars` | private photo namespace |
@@ -190,4 +212,5 @@ have `BASE_URL/signin/discord/callback` registered as a redirect, exactly.
 Developing the page: `cd internal/api/web && npm ci && npm run build`
 rebuilds `style.css` from the templates; the output is committed.
 
-See `agent-docs/architecture.md` for the decisions and their reasons.
+See `agent-docs/architecture.md` for the decisions and their reasons, and
+`agent-docs/access-codes.md` for access codes.

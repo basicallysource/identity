@@ -18,7 +18,11 @@ const Prefix = "bsid"
 
 // New mints a credential. It returns the token to hand over once, the id to
 // store in the clear, and the hash to store in place of the secret.
-func New() (token, id, secretHash string, err error) {
+func New() (token, id, secretHash string, err error) { return NewKind(Prefix) }
+
+// NewKind mints a credential of another kind, told apart by its prefix: an
+// access-code pass is "bspass_<id>_<secret>". A prefix never contains "_".
+func NewKind(prefix string) (token, id, secretHash string, err error) {
 	idBytes := make([]byte, 8)
 	secretBytes := make([]byte, 32)
 	if _, err = rand.Read(idBytes); err != nil {
@@ -30,13 +34,16 @@ func New() (token, id, secretHash string, err error) {
 
 	id = hex.EncodeToString(idBytes)
 	secret := base64.RawURLEncoding.EncodeToString(secretBytes)
-	return Prefix + "_" + id + "_" + secret, id, HashSecret(secret), nil
+	return prefix + "_" + id + "_" + secret, id, HashSecret(secret), nil
 }
 
 // Parse splits a token into its id and secret halves.
-func Parse(token string) (id, secret string, ok bool) {
+func Parse(token string) (id, secret string, ok bool) { return ParseKind(Prefix, token) }
+
+// ParseKind is Parse for a credential of another kind.
+func ParseKind(prefix, token string) (id, secret string, ok bool) {
 	parts := strings.SplitN(token, "_", 3)
-	if len(parts) != 3 || parts[0] != Prefix || parts[1] == "" || parts[2] == "" {
+	if len(parts) != 3 || parts[0] != prefix || parts[1] == "" || parts[2] == "" {
 		return "", "", false
 	}
 	return parts[1], parts[2], true

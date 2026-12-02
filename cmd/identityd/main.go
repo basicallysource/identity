@@ -10,6 +10,8 @@
 //	IDENTITY_DISCORD_CLIENT_SECRET  its secret
 //	IDENTITY_CLIENT_IP_HEADER       proxy header carrying the real client IP
 //	IDENTITY_REDIRECT_ALLOW         comma-separated callback URLs handoffs may go to
+//	IDENTITY_GROUP_READERS          services that may read named groups' members
+//	IDENTITY_RESOURCE_SERVICES      services that may protect resources with access codes
 //	IDENTITY_ASSET_URL              asset-service API origin
 //	IDENTITY_ASSET_TOKEN            scoped profile-photo service credential
 //	IDENTITY_ASSET_NAMESPACE        private profile-photo namespace
@@ -82,6 +84,12 @@ func serve(dbPath string) {
 		os.Exit(1)
 	}
 
+	services, err := api.ParseResourceServices(os.Getenv("IDENTITY_RESOURCE_SERVICES"))
+	if err != nil {
+		logger.Error("IDENTITY_RESOURCE_SERVICES", "error", err)
+		os.Exit(1)
+	}
+
 	server := &api.Server{
 		Store:  db,
 		GitHub: &provider.GitHub{ClientID: os.Getenv("IDENTITY_GITHUB_CLIENT_ID")},
@@ -89,11 +97,12 @@ func serve(dbPath string) {
 			ClientID:     os.Getenv("IDENTITY_DISCORD_CLIENT_ID"),
 			ClientSecret: os.Getenv("IDENTITY_DISCORD_CLIENT_SECRET"),
 		},
-		BaseURL:        baseURL,
-		ClientIPHeader: os.Getenv("IDENTITY_CLIENT_IP_HEADER"),
-		RedirectAllow:  splitList(os.Getenv("IDENTITY_REDIRECT_ALLOW")),
-		GroupReaders:   readers,
-		Logger:         logger,
+		BaseURL:          baseURL,
+		ClientIPHeader:   os.Getenv("IDENTITY_CLIENT_IP_HEADER"),
+		RedirectAllow:    splitList(os.Getenv("IDENTITY_REDIRECT_ALLOW")),
+		GroupReaders:     readers,
+		ResourceServices: services,
+		Logger:           logger,
 	}
 	if os.Getenv("IDENTITY_ASSET_URL") != "" {
 		server.Avatars, err = avatar.New(strings.TrimRight(os.Getenv("IDENTITY_ASSET_URL"), "/"), os.Getenv("IDENTITY_ASSET_TOKEN"), env("IDENTITY_ASSET_NAMESPACE", "profile-avatars"), strings.TrimRight(os.Getenv("IDENTITY_STORAGE_ORIGIN"), "/"))

@@ -49,7 +49,10 @@ type Server struct {
 	// GroupReaders are the services that may read named groups' members
 	// without an account; see groups.go. Empty allows none.
 	GroupReaders []GroupReader
-	Logger       *slog.Logger
+	// ResourceServices are the services that may protect resources with
+	// access codes; see access.go. Empty allows none.
+	ResourceServices []ResourceService
+	Logger           *slog.Logger
 	// Now is the clock, swapped in tests.
 	Now             func() time.Time
 	Avatars         *avatar.Assets
@@ -64,6 +67,14 @@ type Server struct {
 	pending map[string]pendingFlow
 
 	throttle throttle
+
+	// Access codes (access.go): attempts counted per client and resource,
+	// tickets in memory, and a bound on concurrent code hashing.
+	code_attempts attemptLimiter
+	tickets_mu    sync.Mutex
+	tickets       map[string]ticket
+	hashing_once  sync.Once
+	hashing       chan struct{}
 }
 
 type pendingFlow struct {
@@ -155,6 +166,14 @@ func (s *Server) routes() []route {
 		{"PUT", "/v1/groups/{name}/members/{account}", routeAPI, s.addMember},
 		{"DELETE", "/v1/groups/{name}/members/{account}", routeAPI, s.removeMember},
 		{"GET", "/v1/accounts", routeAPI, s.searchAccounts},
+
+		{"PUT", "/v1/resources/{id}", routeAPI, s.putResource},
+		{"GET", "/v1/resources/{id}", routeAPI, s.getResource},
+		{"DELETE", "/v1/resources/{id}", routeAPI, s.deleteResource},
+		{"POST", "/v1/resources/{id}/redeem", routeAPI, s.redeem},
+		{"POST", "/v1/resources/{id}/grants", routeAPI, s.grantResource},
+		{"GET", "/v1/grant", routeAPI, s.checkGrant},
+		{"POST", "/v1/tickets", routeAPI, s.mintTicket},
 	}
 }
 

@@ -105,7 +105,7 @@ func Open(path string) (*DB, error) {
 			return nil, fmt.Errorf("store: %s: %w", pragma, err)
 		}
 	}
-	if _, err := db.Exec(schema + groupSchema); err != nil {
+	if _, err := db.Exec(schema + groupSchema + accessSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("store: create schema: %w", err)
 	}

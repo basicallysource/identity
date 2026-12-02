@@ -25,7 +25,16 @@ info:
     A third credential is not a token: a **group reader**'s static secret,
     configured on the server (`IDENTITY_GROUP_READERS`) by its hash with the
     groups it may read. It may call `GET /v1/groups/{name}` for those groups
-    and nothing else.
+    and nothing else. A **resource service**'s static secret
+    (`IDENTITY_RESOURCE_SERVICES`) is the same kind: it may manage its own
+    resources' access codes under `/v1/resources/` and nothing else.
+
+    Access codes have two credentials of their own, neither of them an
+    account's. A **pass** (`bspass_...`) is what a browser that typed a right
+    code holds, through the service it typed it at; it holds grants and names
+    nobody. A **ticket** (`bstkt_...`) is a pass's grant for one resource for
+    two minutes, for handing the browser to another service. Both work only
+    on `GET /v1/grant`, and a pass also on `POST /v1/tickets`.
 
     An application token minted for a browser that signed in here is linked
     to that sign-in: revoking the sign-in revokes the token, and signing in to
@@ -45,6 +54,8 @@ tags:
     description: Account-token management.
   - name: groups
     description: Named sets of accounts; for identity-admin and identity-manager, except that a group reader may read its own groups. Deleting a group, removing a member and adding to identity-admin are identity-admin only.
+  - name: access
+    description: Access codes. A resource service's codes unlock one resource for a browser, with no account; passes, grants and tickets.
 
 security:
   - bearer: []
@@ -604,6 +615,189 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Failure" }
 
+  /v1/resources/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceID" } }
+    put:
+      operationId: putResource
+      tags: [access]
+      summary: Set a resource's access code, creating the resource. For the resource service that owns it.
+      description: |
+        Send exactly one of `code` (the code itself, hashed here) and `code_hash` (a hash made
+        elsewhere, carried over: `pbkdf2-sha256$ITERATIONS$SALT$KEY`, unpadded base64, at least
+        600000 iterations). The code becomes the resource's only live code: every other code is
+        revoked and every grant the resource has ends at once. A resource another service owns
+        answers 404.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string, minLength: 6, maxLength: 200 }
+                code_hash: { type: string }
+      responses:
+        "200":
+          description: The resource as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Resource" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      operationId: getResource
+      tags: [access]
+      summary: A resource, its codes and its live grants. For the resource service that owns it.
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The resource.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Resource" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+    delete:
+      operationId: deleteResource
+      tags: [access]
+      summary: Delete a resource with its codes and grants, which end at once.
+      security: [{ bearer: [] }]
+      responses:
+        "204": { description: Deleted. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+
+  /v1/resources/{id}/redeem:
+    parameters:
+      - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceID" } }
+    post:
+      operationId: redeemCode
+      tags: [access]
+      summary: Check a code a visitor typed, and grant their browser the resource. For the owning service.
+      description: |
+        `client` is the visitor's address as the service saw it, for counting attempts: 10 per
+        client and resource, 30 per client, 50 per resource from every client, then waits
+        doubling from a minute to an hour. A right code adds a 30-day grant to `pass`, the pass
+        the browser already holds, or answers a new pass. An unknown resource, a revoked code and
+        a wrong code are the same 403.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                client: { type: string }
+                pass: { type: string, description: "The browser's pass, `bspass_<id>_<secret>`, if it has one." }
+      responses:
+        "200":
+          description: Granted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Granted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "500": { $ref: "#/components/responses/Failure" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/resources/{id}/grants:
+    parameters:
+      - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/ResourceID" } }
+    post:
+      operationId: grantResource
+      tags: [access]
+      summary: Grant a pass the resource under its current code, without the code. For the owning service.
+      description: |
+        For a browser the service has checked some other way, such as its own session from before
+        it used access codes. The grant lasts until `expires_at` or 30 days, whichever is sooner,
+        and ends with the code like any other.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pass: { type: string }
+                expires_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Granted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Granted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+
+  /v1/grant:
+    get:
+      operationId: checkGrant
+      tags: [access]
+      summary: Whether the bearer, a pass or a ticket, holds a resource now.
+      description: |
+        Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
+        live grant, a dead or unknown credential included, is the same 404. A ticket answers its
+        `item`, which the caller compares with what is being asked for.
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: resource, in: query, required: true, schema: { $ref: "#/components/schemas/ResourceID" } }
+      responses:
+        "200":
+          description: The bearer holds the resource.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrantCheck" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+
+  /v1/tickets:
+    post:
+      operationId: mintTicket
+      tags: [access]
+      summary: A two-minute ticket for one resource, from a pass that holds it.
+      description: |
+        For sending the browser to another service (a file host, say) without the pass. `item`
+        is an opaque string the ticket carries, such as the file it is for.
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resource]
+              properties:
+                resource: { $ref: "#/components/schemas/ResourceID" }
+                item: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: The ticket, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ticket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Failure" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
   securitySchemes:
     bearer:
@@ -773,6 +967,65 @@ components:
         groups:
           type: array
           items: { $ref: "#/components/schemas/GroupName" }
+
+    ResourceID:
+      type: string
+      description: Named by the service that owns it. Letters, digits, dots, colons, underscores and hyphens; 1 to 128 characters.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      example: docs-folder-7c1e9a
+
+    Resource:
+      type: object
+      required: [id, created_at, codes, live_grants, grants]
+      properties:
+        id: { $ref: "#/components/schemas/ResourceID" }
+        created_at: { type: string, format: date-time }
+        codes:
+          type: array
+          description: Every code it has had, newest first; never a code or its hash.
+          items:
+            type: object
+            required: [id, created_at]
+            properties:
+              id: { type: string }
+              created_at: { type: string, format: date-time }
+              revoked_at: { type: string, format: date-time }
+        live_grants: { type: integer, description: How many browsers hold it now. }
+        grants:
+          type: array
+          description: The newest 200 live grants. No pass, address or person is recorded.
+          items: { $ref: "#/components/schemas/GrantInfo" }
+
+    GrantInfo:
+      type: object
+      required: [id, created_at, expires_at, used_at]
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        used_at: { type: string, format: date-time, description: "Last checked, to the hour." }
+
+    Granted:
+      type: object
+      required: [pass, grant]
+      properties:
+        pass: { type: string, description: "`bspass_<id>_<secret>`: the browser's pass, the one sent or a new one. Keep it in an HttpOnly cookie." }
+        grant: { $ref: "#/components/schemas/GrantInfo" }
+
+    GrantCheck:
+      type: object
+      required: [resource, expires_at]
+      properties:
+        resource: { $ref: "#/components/schemas/ResourceID" }
+        expires_at: { type: string, format: date-time }
+        item: { type: string, description: A ticket's item. }
+
+    Ticket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: "`bstkt_<secret>`" }
+        expires_at: { type: string, format: date-time }
 
   responses:
     BadRequest:
