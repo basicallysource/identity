@@ -759,7 +759,8 @@ type ClientInterface interface {
 	//
 	// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
 	// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
-	// `item`, which the caller compares with what is being asked for.
+	// `item`, which the caller compares with what is being asked for; a pass's answer has no
+	// `item`.
 	//
 	// Corresponds with GET /v1/grant (the `CheckGrant` operationId).
 	CheckGrant(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -937,7 +938,8 @@ type ClientInterface interface {
 	// MintTicketWithBody A two-minute ticket for one resource, from a pass that holds it.
 	//
 	// For sending the browser to another service (a file host, say) without the pass. `item`
-	// is an opaque string the ticket carries, such as the file it is for.
+	// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+	// 100 live tickets.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -947,7 +949,8 @@ type ClientInterface interface {
 	// MintTicket A two-minute ticket for one resource, from a pass that holds it.
 	//
 	// For sending the browser to another service (a file host, say) without the pass. `item`
-	// is an opaque string the ticket carries, such as the file it is for.
+	// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+	// 100 live tickets.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1290,7 +1293,8 @@ func (c *Client) Exchange(ctx context.Context, body ExchangeJSONRequestBody, req
 //
 // Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
 // live grant, a dead or unknown credential included, is the same 404. A ticket answers its
-// `item`, which the caller compares with what is being asked for.
+// `item`, which the caller compares with what is being asked for; a pass's answer has no
+// `item`.
 //
 // Corresponds with GET /v1/grant (the `CheckGrant` operationId).
 func (c *Client) CheckGrant(ctx context.Context, params *CheckGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1668,7 +1672,8 @@ func (c *Client) SignOut(ctx context.Context, reqEditors ...RequestEditorFn) (*h
 // MintTicketWithBody A two-minute ticket for one resource, from a pass that holds it.
 //
 // For sending the browser to another service (a file host, say) without the pass. `item`
-// is an opaque string the ticket carries, such as the file it is for.
+// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+// 100 live tickets.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1688,7 +1693,8 @@ func (c *Client) MintTicketWithBody(ctx context.Context, contentType string, bod
 // MintTicket A two-minute ticket for one resource, from a pass that holds it.
 //
 // For sending the browser to another service (a file host, say) without the pass. `item`
-// is an opaque string the ticket carries, such as the file it is for.
+// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+// 100 live tickets.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3290,7 +3296,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
 	// live grant, a dead or unknown credential included, is the same 404. A ticket answers its
-	// `item`, which the caller compares with what is being asked for.
+	// `item`, which the caller compares with what is being asked for; a pass's answer has no
+	// `item`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3488,7 +3495,8 @@ type ClientWithResponsesInterface interface {
 	// MintTicketWithBodyWithResponse A two-minute ticket for one resource, from a pass that holds it.
 	//
 	// For sending the browser to another service (a file host, say) without the pass. `item`
-	// is an opaque string the ticket carries, such as the file it is for.
+	// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+	// 100 live tickets.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -3498,7 +3506,8 @@ type ClientWithResponsesInterface interface {
 	// MintTicketWithResponse A two-minute ticket for one resource, from a pass that holds it.
 	//
 	// For sending the browser to another service (a file host, say) without the pass. `item`
-	// is an opaque string the ticket carries, such as the file it is for.
+	// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+	// 100 live tickets.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5378,6 +5387,11 @@ func (r SignOutResponse) ContentType() string {
 	return ""
 }
 
+// MintTicketResponse429Headers the declared response headers of an HTTP 429 response for MintTicket
+type MintTicketResponse429Headers struct {
+	RetryAfter *string
+}
+
 type MintTicketResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5389,10 +5403,14 @@ type MintTicketResponse struct {
 	JSON401 *Unauthorized
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Throttled
 	// JSON500 the response for an HTTP 500 `application/json` response
 	JSON500 *Failure
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Unavailable
+	// Headers429 the parsed response headers for an HTTP 429 response
+	Headers429 *MintTicketResponse429Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -5413,6 +5431,11 @@ func (r MintTicketResponse) GetJSON401() *Unauthorized {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r MintTicketResponse) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r MintTicketResponse) GetJSON429() *Throttled {
+	return r.JSON429
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
@@ -5939,7 +5962,8 @@ func (c *ClientWithResponses) ExchangeWithResponse(ctx context.Context, body Exc
 //
 // Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
 // live grant, a dead or unknown credential included, is the same 404. A ticket answers its
-// `item`, which the caller compares with what is being asked for.
+// `item`, which the caller compares with what is being asked for; a pass's answer has no
+// `item`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6257,7 +6281,8 @@ func (c *ClientWithResponses) SignOutWithResponse(ctx context.Context, reqEditor
 // MintTicketWithBodyWithResponse A two-minute ticket for one resource, from a pass that holds it.
 //
 // For sending the browser to another service (a file host, say) without the pass. `item`
-// is an opaque string the ticket carries, such as the file it is for.
+// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+// 100 live tickets.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6273,7 +6298,8 @@ func (c *ClientWithResponses) MintTicketWithBodyWithResponse(ctx context.Context
 // MintTicketWithResponse A two-minute ticket for one resource, from a pass that holds it.
 //
 // For sending the browser to another service (a file host, say) without the pass. `item`
-// is an opaque string the ticket carries, such as the file it is for.
+// is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+// 100 live tickets.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7836,6 +7862,13 @@ func ParseMintTicketResponse(rsp *http.Response) (*MintTicketResponse, error) {
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Throttled
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest Failure
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -7850,6 +7883,19 @@ func ParseMintTicketResponse(rsp *http.Response) (*MintTicketResponse, error) {
 		}
 		response.JSON503 = &dest
 
+	}
+
+	switch {
+	case rsp.StatusCode == 429:
+		var headers MintTicketResponse429Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers429 = &headers
 	}
 
 	return response, nil

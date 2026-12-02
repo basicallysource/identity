@@ -157,6 +157,27 @@ func TestRedeemIsLimitedPerClientAndResource(t *testing.T) {
 	expect(t, redeem(t, ts, "limited", "right code", "203.0.113.10", ""), 200, "another client")
 }
 
+func TestRightCodesNeverAddUpToAWait(t *testing.T) {
+	ts, _ := accessServer(t)
+	expect(t, send(t, "PUT", ts.URL+"/v1/resources/popular", docsSecret, `{"code":"right code"}`), 200, "set")
+	// More readers than the per-resource limit, some sharing an address (an
+	// office), all typing the right code, every tenth after a typo.
+	typos := 0
+	for i := 0; i < attemptsPerResource+10; i++ {
+		client := fmt.Sprintf("198.51.100.%d", i%(attemptsPerClient-1))
+		if i%10 == 0 {
+			typos++
+			expect(t, redeem(t, ts, "popular", "a typo here", client, ""), 403, "a typo")
+		}
+		expect(t, redeem(t, ts, "popular", "right code", client, ""), 200, fmt.Sprintf("reader %d", i))
+	}
+	// Wrong codes alone still reach the per-resource limit, the typos counted.
+	for i := 0; i < attemptsPerResource-typos; i++ {
+		expect(t, redeem(t, ts, "popular", "wrong code", fmt.Sprintf("192.0.2.%d", i), ""), 403, fmt.Sprintf("wrong code %d", i))
+	}
+	expect(t, redeem(t, ts, "popular", "right code", "192.0.2.250", ""), 429, "past the per-resource limit")
+}
+
 func TestImportedHashRedeems(t *testing.T) {
 	ts, _ := accessServer(t)
 	salt := []byte("0123456789abcdef")
@@ -194,6 +215,21 @@ func TestTicketsAreShortAndBound(t *testing.T) {
 	if holds(t, ts, ticket, "files") {
 		t.Fatal("an expired ticket still works")
 	}
+	server.Now = nil
+	// A pass's own answer names no item: a file host that serves only a
+	// ticket's item gives a pass nothing.
+	if answer := decode[map[string]any](t, send(t, "GET", ts.URL+"/v1/grant?resource=files", pass, "")); answer["item"] != nil {
+		t.Fatalf("a pass was answered with an item: %v", answer)
+	}
+	// One pass holds at most ticketsPerPass live tickets; another pass is not held back.
+	other := decode[granted](t, redeem(t, ts, "files", "file code", "y", "")).Pass
+	for i := 1; i < ticketsPerPass; i++ {
+		expect(t, mint(pass, "files"), 200, fmt.Sprintf("ticket %d", i))
+	}
+	expect(t, mint(pass, "files"), 429, "one ticket too many")
+	expect(t, mint(other, "files"), 200, "another pass's ticket")
+	server.Now = func() time.Time { return time.Now().Add(ticketLifetime + time.Second) }
+	expect(t, mint(pass, "files"), 200, "a ticket once the others expired")
 	server.Now = nil
 	fresh := decode[map[string]any](t, mint(pass, "files"))["ticket"].(string)
 	expect(t, send(t, "PUT", ts.URL+"/v1/resources/files", docsSecret, `{"code":"rotated code"}`), 200, "rotate")

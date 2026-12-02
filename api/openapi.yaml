@@ -754,7 +754,8 @@ paths:
       description: |
         Any holder of a pass or a ticket may ask; no service secret is needed. Every answer but a
         live grant, a dead or unknown credential included, is the same 404. A ticket answers its
-        `item`, which the caller compares with what is being asked for.
+        `item`, which the caller compares with what is being asked for; a pass's answer has no
+        `item`.
       security: [{ bearer: [] }]
       parameters:
         - { name: resource, in: query, required: true, schema: { $ref: "#/components/schemas/ResourceID" } }
@@ -774,7 +775,8 @@ paths:
       summary: A two-minute ticket for one resource, from a pass that holds it.
       description: |
         For sending the browser to another service (a file host, say) without the pass. `item`
-        is an opaque string the ticket carries, such as the file it is for.
+        is an opaque string the ticket carries, such as the file it is for. A pass holds at most
+        100 live tickets.
       security: [{ bearer: [] }]
       requestBody:
         required: true
@@ -795,6 +797,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "500": { $ref: "#/components/responses/Failure" }
         "503": { $ref: "#/components/responses/Unavailable" }
 

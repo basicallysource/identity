@@ -8,8 +8,11 @@ token belongs to.
 One Go binary, one SQLite file. No account passwords, ever: GitHub and
 Discord prove who people are, and the proof is used once and dropped. Tokens
 are opaque random strings stored only as hashes, revocable at any moment.
-The one secret a person types here is an **access code**, which unlocks one
-resource for a browser and says nothing about who anybody is (below).
+The one kind of code it checks is an **access code** (below): a service gives
+one out to unlock one of its own resources, a shared folder say, for whoever
+types it on that service's page. An access code is not an account password.
+It signs nobody in, says nothing about who typed it, and opens nothing but its
+one resource; only a slow salted hash of it is stored.
 
 ## The contract
 
@@ -139,7 +142,7 @@ each resource its browser unlocked; the service asks `GET /v1/grant` on every
 request, and a new code or a deleted resource ends every grant at once. A
 **ticket** (`POST /v1/tickets`) hands one file of a resource to another
 service, for two minutes, without the pass. Codes are stored as slow salted
-hashes and limited per client and per resource.
+hashes, and wrong ones are limited per client and per resource.
 [`agent-docs/access-codes.md`](agent-docs/access-codes.md) has the model,
 the reasons and the threat model.
 

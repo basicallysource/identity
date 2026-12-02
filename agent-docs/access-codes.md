@@ -30,6 +30,7 @@ never signs anybody in.
 - A **ticket** is a pass's grant for one resource, for two minutes, carrying
   an opaque item the minting service chose (the one file it is for). It is
   how a browser is sent to another service, a file host say, without the pass.
+  A pass holds at most 100 live tickets.
 
 ## The API
 
@@ -47,8 +48,8 @@ Anybody holding a pass or a ticket:
 
 | | |
 |---|---|
-| `GET /v1/grant?resource=ID` | 200 with the grant's expiry (and a ticket's item) while the bearer holds the resource; 404 for anything else. |
-| `POST /v1/tickets` | With a pass: a ticket for one resource it holds, and an item. |
+| `GET /v1/grant?resource=ID` | 200 with the grant's expiry (and a ticket's item) while the bearer holds the resource; 404 for anything else. A pass's answer never has an item. |
+| `POST /v1/tickets` | With a pass: a ticket for one resource it holds, and an item. 429 past 100 live tickets for the pass. |
 
 `api/openapi.yaml` has the shapes.
 
@@ -58,8 +59,9 @@ on 200 it sets the pass in a cookie and shows the resource. On every later
 request it reads the pass from the cookie and asks `GET /v1/grant`. To hand
 the browser a file kept elsewhere, it mints a ticket for that file and
 redirects the browser to the file host with the ticket; the file host asks
-`GET /v1/grant` with the ticket, compares the item, and serves the file only
-to a yes.
+`GET /v1/grant` with the ticket, checks that the item is the file asked for,
+and serves the file only to a yes. A file host that insists on the item gives a
+pass nothing, since a pass's answer has none.
 
 ## Choices, and why
 
@@ -76,8 +78,11 @@ neither the answer nor its timing tells them apart.
 
 **Attempts are counted before hashing.** Ten per client and resource, thirty
 per client across resources, fifty per resource from every client, each
-followed by waits doubling from a minute to an hour. The counts are in memory,
-so a restart starts them again. The client address is the one the owning
+followed by waits doubling from a minute to an hour. A right code takes its
+attempt back, so only wrong codes add up: any number of people who were given
+the code never make anybody wait. A count starts again after ten minutes
+without an attempt, an hour once it reached its limit. The counts are in
+memory, so a restart starts them again. The client address is the one the owning
 service reports: it is the service that saw the visitor. A service that
 forwards a forged address only moves attempts between per-client counts; the
 per-resource count still holds them. At most two codes are hashed at once.
@@ -112,6 +117,9 @@ an account or the code itself.
   cookie, so page scripts and sibling hosts cannot read it.
 - *A leaked ticket* (a URL in a log or a history). It is good for one item of
   one resource for at most two minutes, and dies with the grant.
+- *A pass read out of a browser by its own user.* It mints tickets only for
+  what the browser could already read, at most 100 live at once, and opens
+  nothing at a file host that serves only a ticket's item.
 - *A malicious or compromised resource service.* It can grant its own
   resources to anybody, which it could already do by setting the code, and
   nothing else: not another service's resources, not accounts or groups.

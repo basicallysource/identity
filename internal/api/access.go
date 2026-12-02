@@ -42,6 +42,10 @@ const (
 	grantLifetime  = 30 * 24 * time.Hour
 	ticketLifetime = 2 * time.Minute
 	maxTickets     = 10_000
+	// ticketsPerPass bounds one browser's live tickets, so a visitor who
+	// reads the pass out of their own cookie cannot fill the table for
+	// everybody else.
+	ticketsPerPass = 100
 	// listedGrants caps the grants a resource answers with; live_grants
 	// counts them all.
 	listedGrants = 200
@@ -63,7 +67,8 @@ const (
 	// Attempts, counted before any hashing: per client and resource, per
 	// client across resources, and per resource from every client together.
 	// Reaching a limit sets a wait of attemptDelay, doubling with each
-	// attempt past it up to attemptDelayMax.
+	// attempt past it up to attemptDelayMax. A right code takes its attempt
+	// back, so only wrong ones add up.
 	attemptsPerPair     = 10
 	attemptsPerClient   = 30
 	attemptsPerResource = 50
@@ -305,7 +310,7 @@ func (s *Server) redeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "that code is not right")
 		return
 	}
-	s.code_attempts.forget(pair)
+	s.code_attempts.settle(pair, "client "+client, "resource "+id)
 	s.grant(w, r, body.Pass, id, matched, now.Add(grantLifetime))
 }
 
@@ -422,8 +427,8 @@ func earliest(a, b time.Time) time.Time {
 // Item is an opaque string the minting service chose, such as the one file
 // the ticket is for; whoever checks the ticket compares it.
 type ticket struct {
-	grant, resource, item string
-	expires               time.Time
+	pass, grant, resource, item string
+	expires                     time.Time
 }
 
 func ticketKey(value string) string {
@@ -442,7 +447,8 @@ func (s *Server) ticket(bearer string, now time.Time) (ticket, bool) {
 }
 
 // mintTicket gives a pass holding a resource a ticket for it. Only a pass
-// mints one; a ticket cannot mint another.
+// mints one; a ticket cannot mint another. A pass has at most ticketsPerPass
+// live at once.
 func (s *Server) mintTicket(w http.ResponseWriter, r *http.Request) {
 	pass, ok := s.livePass(r.Context(), bearerOf(r))
 	if !ok {
@@ -476,21 +482,29 @@ func (s *Server) mintTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := ticketPrefix + "_" + base64.RawURLEncoding.EncodeToString(raw)
-	minted := ticket{grant: grant.ID, resource: body.Resource, item: body.Item, expires: earliest(now.Add(ticketLifetime), grant.ExpiresAt)}
+	minted := ticket{pass: pass.ID, grant: grant.ID, resource: body.Resource, item: body.Item, expires: earliest(now.Add(ticketLifetime), grant.ExpiresAt)}
 	s.tickets_mu.Lock()
 	if s.tickets == nil {
 		s.tickets = map[string]ticket{}
 	}
+	held := 0
 	for key, t := range s.tickets {
 		if !now.Before(t.expires) {
 			delete(s.tickets, key)
+		} else if t.pass == pass.ID {
+			held++
 		}
 	}
 	full := len(s.tickets) >= maxTickets
-	if !full {
+	if !full && held < ticketsPerPass {
 		s.tickets[ticketKey(value)] = minted
 	}
 	s.tickets_mu.Unlock()
+	if held >= ticketsPerPass {
+		w.Header().Set("Retry-After", strconv.Itoa(int(ticketLifetime.Seconds())))
+		writeError(w, http.StatusTooManyRequests, "too many tickets at once; wait a while, then try again")
+		return
+	}
 	if full {
 		writeError(w, http.StatusServiceUnavailable, "busy; try again")
 		return
@@ -633,8 +647,23 @@ func (l *attemptLimiter) take(now time.Time, limits map[string]int) (time.Durati
 	return 0, true
 }
 
-func (l *attemptLimiter) forget(key string) {
+// settle is a right code. Its pair starts again, and the other keys take
+// back the attempt it counted, so readers who were given the code never add
+// up to a wait for anybody: a key waits only once wrong attempts alone reach
+// its limit.
+func (l *attemptLimiter) settle(pair string, others ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.keys, key)
+	delete(l.keys, pair)
+	for _, key := range others {
+		entry, ok := l.keys[key]
+		if !ok {
+			continue
+		}
+		if entry.count--; entry.count <= 0 {
+			delete(l.keys, key)
+		} else if entry.count < entry.limit {
+			entry.until = time.Time{}
+		}
+	}
 }
